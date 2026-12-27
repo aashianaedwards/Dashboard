@@ -47,7 +47,7 @@ function defaults(){
     magazine:[step('mg1','Plan milestones before participant activities begin')],
     anchors:['Pilates on Saturdays','Nourishing meals; less takeout','Enough water','Protected sleep and wind-down','Skincare','Preventive appointments on the calendar'].map((t,i)=>({id:'an'+i,title:t})),
     lists:{faith:[],motherhood:[],enjoyment:[]},
-    wellbeing:{},money:{entries:[],plans:{},goals:{},opening:{},debtBase:null,debtHint:null},
+    wellbeing:{},rewards:[],redeemed:[],habits:[['meal','Nourishing meal'],['am','Morning skincare'],['pm','Evening skincare'],['water','Enough water'],['devotion','Prayer and devotion']].map(([id,title])=>({id,title})),money:{entries:[],plans:{},goals:{},opening:{},debtBase:null,debtHint:null},
     verses:{},weeks:{},months:{},lastBackup:''};
 }
 
@@ -64,7 +64,10 @@ function clean(raw){
   d.thesis=steps(raw.thesis,d.thesis); d.magazine=steps(raw.magazine,d.magazine);
   if(a(raw.anchors)) d.anchors=a(raw.anchors).map(t=>({id:id(t.id),title:s(t.title)}));
   for(const k of Object.keys(d.lists)) d.lists[k]=steps(o(raw.lists)[k],[]);
-  for(const [k,v] of Object.entries(o(raw.wellbeing))) if(isDate(k)) d.wellbeing[k]={sleep:s(o(v).sleep,20),meal:!!o(v).meal,am:!!o(v).am,pm:!!o(v).pm,pilates:!!o(v).pilates};
+  for(const [k,v] of Object.entries(o(raw.wellbeing))) if(isDate(k)) d.wellbeing[k]={sleep:s(o(v).sleep,20),meal:!!o(v).meal,am:!!o(v).am,pm:!!o(v).pm,pilates:!!o(v).pilates,hours:Number(o(v).hours)>0?Math.min(14,Number(o(v).hours)):0,habits:Object.fromEntries(Object.entries(o(o(v).habits)).filter(x=>x[1]).map(x=>[id(x[0]),true]))};
+  if(a(raw.habits)) d.habits=a(raw.habits).map(h=>({id:id(h.id),title:s(h.title,80)}));
+  if(a(raw.rewards)) d.rewards=a(raw.rewards).map(r=>({id:id(r.id),title:s(r.title,120),cost:Math.max(1,Math.round(Number(r.cost))||1)}));
+  if(a(raw.redeemed)) d.redeemed=a(raw.redeemed).map(r=>({id:id(r.id),title:s(r.title,120),cost:Math.max(0,Math.round(Number(r.cost))||0),date:dt(r.date)||today()}));
   const m=o(raw.money);
   d.money.entries=(a(m.entries)||[]).filter(e=>FUNDS[e.fund]&&Number.isFinite(e.cents)).map(e=>({id:id(e.id),fund:e.fund,kind:e.kind==='out'?'out':'in',cents:Math.abs(Math.round(e.cents)),date:dt(e.date)||today(),note:s(e.note,200)}));
   for(const k of Object.keys(FUNDS)){ if(s(o(m.plans)[k])) d.money.plans[k]=s(o(m.plans)[k],200); for(const f of ['goals','opening']) if(cents(o(m[f])[k])!==null) d.money[f][k]=cents(o(m[f])[k]); }
@@ -337,6 +340,50 @@ function overview(){
     +line('Personal',`${s.by.Personal} done this month`);
 }
 
+
+/* ---------- habits, progress wheel, tokens (fichas) ---------- */
+const BUILT_IN=['meal','am','pm'];
+const habitDone=(d,id)=>{const w=data.wellbeing[d]||{};return BUILT_IN.includes(id)?!!w[id]:!!(w.habits||{})[id]};
+function tokensEarned(){
+  let n=0;
+  data.tasks.forEach(t=>{if(t.done&&!t.link)n+=t.major?3:1});
+  [data.thesis,data.magazine,...Object.values(data.lists)].forEach(l=>l.forEach(s=>{if(s.done)n+=3}));
+  Object.values(data.wellbeing).forEach(w=>{n+=BUILT_IN.filter(k=>w[k]).length+Object.keys(w.habits||{}).length+(w.pilates?3:0)});
+  return n+2*data.money.entries.filter(e=>e.kind==='in').length;
+}
+const tokenBalance=()=>Math.max(0,tokensEarned()-data.redeemed.reduce((n,r)=>n+r.cost,0));
+function wheel(){
+  const now=today(), t=data.tasks.filter(x=>x.date===now), major=t.filter(x=>x.major), small=t.filter(x=>!x.major);
+  const rings=[['Priorities',major.filter(x=>x.done).length,major.length,'#ff5fa8'],['Habits',data.habits.filter(h=>habitDone(now,h.id)).length,data.habits.length,'#e9e4f0'],['Small tasks',small.filter(x=>x.done).length,small.length,'#b79cff']];
+  const done=rings.reduce((n,r)=>n+r[1],0), all=rings.reduce((n,r)=>n+r[2],0), pct=all?Math.round(done/all*100):0;
+  const svg=rings.map((r,i)=>{const rad=84-i*17,c=2*Math.PI*rad,p=r[2]?r[1]/r[2]:0;return `<circle cx="100" cy="100" r="${rad}" stroke="${r[3]}" stroke-opacity=".17"/>${p?`<circle cx="100" cy="100" r="${rad}" stroke="${r[3]}" stroke-linecap="round" stroke-dasharray="${c*p} ${c}" transform="rotate(-90 100 100)"/>`:''}`}).join('');
+  return `<div class="card"><h2>✦ Daily progress</h2><svg class="wheel" viewBox="0 0 200 200" role="img" aria-label="${pct} percent complete"><circle class="ticks" cx="100" cy="100" r="96"/><g fill="none" stroke-width="11">${svg}</g><text x="100" y="105" class="pct">${pct}%</text><text x="100" y="122" class="pctsub">complete</text></svg>${rings.map(r=>`<div class="row between small legend"><span><i style="background:${r[3]}"></i>${r[0]}</span><b>${r[1]} / ${r[2]}</b></div>`).join('')}</div>`;
+}
+function tokenCard(){
+  const bal=tokenBalance();
+  return `<div class="card"><div class="row between"><h2>♡ My fichas</h2><button class="btn tiny secondary" data-act="editReward">Add reward</button></div><div class="tokens chrome">${bal}</div><div class="muted small">Big priority or step 3 · saving or payment 2 · habit or small task 1 · Pilates 3</div>
+  ${data.rewards.length?data.rewards.map(r=>`<div class="line"><div class="grow">${esc(r.title)}<div class="muted small">${r.cost} fichas</div></div><button class="btn tiny" data-act="redeem" data-id="${r.id}" ${bal<r.cost?'disabled':''}>Redeem</button><button class="icon" data-act="editReward" data-id="${r.id}">Edit</button><button class="icon" data-act="delReward" data-id="${r.id}" aria-label="Delete">✕</button></div>`).join(''):'<div class="empty">Add a treat you would love to earn, and choose its price.</div>'}
+  ${data.redeemed.length?`<div class="small muted mt">Last enjoyed: ${esc(data.redeemed[data.redeemed.length-1].title)}</div>`:''}</div>`;
+}
+function weekStrip(){
+  const now=today(), start=monday(now);
+  return `<div class="strip">${[0,1,2,3,4,5,6].map(i=>{const d=addDays(start,i);return `<button class="${d===now?'on':''}" data-act="openDay" data-date="${d}" aria-label="${nice(d)}"><small>${nice(d,{weekday:'short'})}</small>${parse(d).getDate()}</button>`}).join('')}</div>`;
+}
+function miniCalendar(){
+  const m=today().slice(0,7), first=parse(m+'-01'), count=new Date(first.getFullYear(),first.getMonth()+1,0).getDate();
+  let cells=['M','T','W','T','F','S','S'].map(x=>`<b>${x}</b>`).join('')+'<span></span>'.repeat((first.getDay()+6)%7);
+  for(let i=1;i<=count;i++){const d=m+'-'+pad(i);cells+=`<button class="${d===today()?'today':''} ${eventsOn(d).length?'has':''}" data-act="openDay" data-date="${d}" aria-label="${nice(d)}">${i}</button>`}
+  return `<div class="card"><h2>✦ ${monthName(m)}</h2><div class="mini">${cells}</div></div>`;
+}
+function habitCard(){
+  const now=today(), start=monday(now), days=[0,1,2,3,4,5,6].map(i=>addDays(start,i));
+  return `<div class="card wide"><div class="row between"><h2>♡ Habit tracker</h2><button class="btn tiny secondary" data-act="editHabit">Add habit</button></div><div class="habits">${data.habits.map(h=>`<div class="habit"><button class="hname" data-act="editHabit" data-id="${h.id}">${esc(h.title)}</button>${days.map(d=>`<button class="dot" data-act="habit" data-id="${h.id}" data-date="${d}" aria-pressed="${habitDone(d,h.id)}" aria-label="${esc(h.title)} ${nice(d)}" ${d>now?'disabled':''}><span>${habitDone(d,h.id)?'♥':nice(d,{weekday:'narrow'})}</span></button>`).join('')}<button class="icon" data-act="delHabit" data-id="${h.id}" aria-label="Delete habit">✕</button></div>`).join('')||'<div class="empty">Add a habit you want to see.</div>'}</div></div>`;
+}
+function sleepCard(){
+  const h=(data.wellbeing[today()]||{}).hours||0;
+  return `<div class="card"><h2>☾ Sleep</h2><svg class="dial" viewBox="0 0 200 112" aria-hidden="true"><path d="M16 104a84 84 0 0 1 168 0" stroke="#ffffff1f"/>${h?`<path d="M16 104a84 84 0 0 1 168 0" stroke="#ff8cc4" pathLength="100" stroke-dasharray="${Math.min(100,h/12*100)} 100"/>`:''}<text x="100" y="92" class="pct">${h?Math.floor(h)+':'+(h%1?'30':'00'):'—'}</text><text x="100" y="108" class="pctsub">hours last night</text></svg><div class="row" style="justify-content:center"><button class="btn tiny" data-act="sleep" data-n="-0.5" aria-label="Less sleep">−</button><button class="btn tiny" data-act="sleep" data-n="0.5" aria-label="More sleep">+</button></div></div>`;
+}
+
 /* ---------- verse ---------- */
 const verseLink=v=>v.url||(v.ref?'https://www.biblegateway.com/passage/?version=NIV&search='+encodeURIComponent(v.ref):'');
 function verseCard(){
@@ -376,17 +423,13 @@ function reminder(){
 
 const screens={
 Home(){
-  const now=today(), majors=majorsOn(now), h=new Date().getHours(), up=upcoming(4);
-  return `${reminder()}${waitingNote()}<div class="grid"><div class="stack">
-  <div class="card hero"><div class="eyebrow">Your day, at a glance</div><h2>${h<12?'Good morning. Make today count gently.':h<18?'One thing at a time. You’re making progress.':'Good evening. Make room to rest.'}</h2>
-  <div class="row between"><h3>Today's priorities</h3><span class="pill">${majors.length} of 3</span></div>${rows(majors,'Your day is open. Add up to three priorities when you’re ready.')}
-  <div class="row mt"><button class="btn tiny" data-act="suggest">Suggest a plan</button><button class="btn tiny secondary" data-act="tab" data-tab="Today">Open Today</button></div></div>
-  ${verseCard()}
-  <div class="card"><div class="row between"><h2>Coming up</h2><button class="btn tiny secondary" data-act="tab" data-tab="Calendar">Full calendar</button></div>${up.length?up.map(x=>`<div class="item"><div>${esc(x.e.name)}</div><div class="muted small">${nice(x.d,{weekday:'short',month:'long',day:'numeric',year:'numeric'})}</div></div>`).join(''):'<div class="empty">No upcoming dates yet.</div>'}</div>
-  </div><div class="stack">
-  <div class="card"><h2>Progress overview</h2>${overview()}<p class="muted small">Progress is information, not a judgment.</p></div>
-  <div class="card"><h2>Today's rhythm</h2>${data.routine.slice(0,6).map(r=>`<div class="item"><span class="tag">${esc(r.when)}</span><div>${esc(r.title)}</div></div>`).join('')}</div>
-  </div></div>`;
+  const now=today(), majors=majorsOn(now), h=new Date().getHours(), up=upcoming(3);
+  return `<div class="hello"><h1 class="chrome">Good ${h<12?'morning':h<18?'afternoon':'evening'}${data.initials?', '+esc(data.initials):''} ✦</h1></div>${reminder()}${waitingNote()}<div class="bento">
+  <div class="card hero"><div class="row between"><h2>Today's plan</h2><span class="pill">${majors.length} of 3</span></div>${weekStrip()}${rows(majors,'Your day is open. Add up to three priorities when you’re ready.')}<div class="row mt">${majors.length<3?'<button class="btn tiny" data-act="newTask" data-major="1">+ Priority</button>':''}<button class="btn tiny secondary" data-act="suggest">Suggest a plan</button></div></div>
+  ${wheel()}${tokenCard()}${miniCalendar()}${sleepCard()}
+  <div class="card"><h2>♡ Coming up</h2>${up.length?up.map(x=>`<div class="item"><div>${esc(x.e.name)}</div><div class="muted small">${nice(x.d,{month:'long',day:'numeric'})}</div></div>`).join(''):'<div class="empty">No upcoming dates yet.</div>'}</div>
+  ${habitCard()}${verseCard()}
+  </div>`;
 },
 Today(){
   const now=today(), all=data.tasks.filter(t=>t.date===now), major=all.filter(t=>t.major), small=all.filter(t=>!t.major), ev=eventsOn(now);
@@ -449,7 +492,7 @@ Progress(){
   const sum=(f)=>s.money.filter(f).reduce((a,e)=>a+e.cents,0);
   const item=(a,b)=>`<div class="item row between"><span>${a}</span><b>${b}</b></div>`;
   const area=(k,l)=>`<label class="label" for="m_${k}">${l}</label><textarea class="field" name="${k}" id="m_${k}" rows="3">${esc(n[k])}</textarea>`;
-  return head('Progress','Progress, not perfection')+`<div class="grid"><div class="stack"><div class="card"><h2>Your life at a glance</h2>${overview()}</div>
+  return head('Progress','Progress, not perfection')+`<div class="grid"><div class="stack">${wheel()}${tokenCard()}<div class="card"><h2>Your life at a glance</h2>${overview()}</div>
   <div class="card"><h2>Wins in ${monthName(m)}</h2>${CATS.map(c=>item(c+' tasks completed',s.by[c])).join('')}${item('Saved',dollars(sum(e=>e.kind==='in'&&SAVINGS.includes(e.fund))))}${item('Paid toward debt',dollars(sum(e=>e.kind==='in'&&e.fund==='debt')))}${item('Pilates sessions',s.pilates)}${item('Rested mornings noted',s.sleep)}${item('Days with a nourishing meal noted',s.meal)}${item('Skincare days noted',s.skin)}${s.tasks.length?`<h3>Completed</h3>${s.tasks.map(t=>`<div class="small item">✓ ${esc(t.title)}</div>`).join('')}`:''}</div></div>
   <form class="card" id="monthForm"><div class="row between"><button type="button" class="btn tiny secondary" data-act="editMonth" data-n="-1">‹</button><h2 style="margin:0">The Monthly Edit</h2><button type="button" class="btn tiny secondary" data-act="editMonth" data-n="1">›</button></div><p class="muted small" style="text-align:center">${monthName(m)} · optional, any day</p>${area('improved','What improved?')}${area('didnt','What didn’t work?')}${area('adjust','What do I want to adjust?')}<button class="btn">Save Monthly Edit</button></form></div>`;
 }};
@@ -544,6 +587,14 @@ const actions={
   well:b=>{const d=today(),w=data.wellbeing[d]||(data.wellbeing[d]={}),k=b.dataset.k;w[k]=k==='sleep'?(w[k]===b.dataset.v?'':b.dataset.v):!w[k];save()},
   pilates:b=>{const d=b.dataset.date;if(d>today()){toast('That Saturday has not arrived yet.');return}const w=data.wellbeing[d]||(data.wellbeing[d]={});w.pilates=!w.pilates;save()},
   verse:verseForm,
+  openDay:b=>{ui.calDay=b.dataset.date;ui.calMonth=b.dataset.date.slice(0,7);actions.tab({dataset:{tab:'Calendar'}})},
+  habit:b=>{const d=b.dataset.date,id=b.dataset.id;if(d>today())return;const w=data.wellbeing[d]||(data.wellbeing[d]={});if(BUILT_IN.includes(id))w[id]=!w[id];else{w.habits=w.habits||{};if(w.habits[id])delete w.habits[id];else w.habits[id]=true}save()},
+  editHabit:b=>simpleForm(data.habits,b.dataset.id,'Habit',[['title','Name']],{title:''}),
+  delHabit:b=>remove(data.habits,b.dataset.id,'Habit removed.'),
+  sleep:b=>{const w=data.wellbeing[today()]||(data.wellbeing[today()]={});w.hours=Math.max(0,Math.min(14,(w.hours||(+b.dataset.n>0?6.5:0))+ +b.dataset.n));save()},
+  editReward:b=>{const r=data.rewards.find(x=>x.id===b.dataset.id);openForm(r?'Edit reward':'New reward',[{name:'title',label:'Your treat',value:r?r.title:''},{name:'cost',label:'Price in fichas',type:'number',value:r?r.cost:''}],v=>{const cost=Math.round(Number(v.cost));if(!v.title)return 'Please name your reward.';if(!(cost>0))return 'Choose a price, like 20.';if(r)Object.assign(r,{title:v.title,cost});else data.rewards.push({id:uid(),title:v.title,cost});save('Saved.')})},
+  delReward:b=>remove(data.rewards,b.dataset.id,'Reward removed.'),
+  redeem:b=>{const r=data.rewards.find(x=>x.id===b.dataset.id);if(!r||tokenBalance()<r.cost)return;withUndo('Enjoy it, you earned it ♡',()=>data.redeemed.push({id:uid(),title:r.title,cost:r.cost,date:today()}))},
   week:b=>{ui.week=addDays(ui.week,+b.dataset.n);render()},
   month:b=>{ui.calMonth=shiftMonth(ui.calMonth,+b.dataset.n);ui.calDay=null;render()},
   day:b=>{ui.calDay=b.dataset.date;render()},
