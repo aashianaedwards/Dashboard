@@ -346,12 +346,11 @@ const BUILT_IN=['meal','am','pm'];
 const habitDone=(d,id)=>{const w=data.wellbeing[d]||{};return BUILT_IN.includes(id)?!!w[id]:!!(w.habits||{})[id]};
 function tokensEarned(){
   let n=0;
-  data.tasks.forEach(t=>{if(t.done&&!t.link)n+=t.major?3:1});
-  [data.thesis,data.magazine,...Object.values(data.lists)].forEach(l=>l.forEach(s=>{if(s.done)n+=3}));
-  Object.values(data.wellbeing).forEach(w=>{n+=BUILT_IN.filter(k=>w[k]).length+Object.keys(w.habits||{}).length+(w.pilates?3:0)});
-  return n+2*data.money.entries.filter(e=>e.kind==='in').length;
+  data.tasks.forEach(t=>{if(t.done&&!t.link)n++});
+  [data.thesis,data.magazine,...Object.values(data.lists)].forEach(l=>l.forEach(s=>{if(s.done)n++}));
+  Object.values(data.wellbeing).forEach(w=>{n+=BUILT_IN.filter(k=>w[k]).length+Object.keys(w.habits||{}).length+(w.pilates?1:0)});
+  return n+data.money.entries.filter(e=>e.kind==='in').length;
 }
-const tokenBalance=()=>Math.max(0,tokensEarned()-data.redeemed.reduce((n,r)=>n+r.cost,0));
 function wheel(){
   const now=today(), t=data.tasks.filter(x=>x.date===now), major=t.filter(x=>x.major), small=t.filter(x=>!x.major);
   const rings=[['Priorities',major.filter(x=>x.done).length,major.length,'#ff5fa8'],['Habits',data.habits.filter(h=>habitDone(now,h.id)).length,data.habits.length,'#e9e4f0'],['Small tasks',small.filter(x=>x.done).length,small.length,'#b79cff']];
@@ -360,10 +359,27 @@ function wheel(){
   return `<div class="card"><h2>✦ Daily progress</h2><svg class="wheel" viewBox="0 0 200 200" role="img" aria-label="${pct} percent complete"><circle class="ticks" cx="100" cy="100" r="96"/><g fill="none" stroke-width="11">${svg}</g><text x="100" y="105" class="pct">${pct}%</text><text x="100" y="122" class="pctsub">complete</text></svg>${rings.map(r=>`<div class="row between small legend"><span><i style="background:${r[3]}"></i>${r[0]}</span><b>${r[1]} / ${r[2]}</b></div>`).join('')}</div>`;
 }
 function tokenCard(){
-  const bal=tokenBalance();
-  return `<div class="card"><div class="row between"><h2>♡ My fichas</h2><button class="btn tiny secondary" data-act="editReward">Add reward</button></div><div class="tokens chrome">${bal}</div><div class="muted small">Big priority or step 3 · saving or payment 2 · habit or small task 1 · Pilates 3</div>
-  ${data.rewards.length?data.rewards.map(r=>`<div class="line"><div class="grow">${esc(r.title)}<div class="muted small">${r.cost} fichas</div></div><button class="btn tiny" data-act="redeem" data-id="${r.id}" ${bal<r.cost?'disabled':''}>Redeem</button><button class="icon" data-act="editReward" data-id="${r.id}">Edit</button><button class="icon" data-act="delReward" data-id="${r.id}" aria-label="Delete">✕</button></div>`).join(''):'<div class="empty">Add a treat you would love to earn, and choose its price.</div>'}
-  ${data.redeemed.length?`<div class="small muted mt">Last enjoyed: ${esc(data.redeemed[data.redeemed.length-1].title)}</div>`:''}</div>`;
+  const n=tokensEarned(), board=n?n%50||50:0;
+  return `<div class="card"><h2>♡ My fichas</h2><div class="tokens chrome">${n}</div><div class="muted small">One ficha for every thing you complete. They add up and never expire.</div><div class="board" aria-hidden="true">${Array.from({length:50},(_,i)=>`<i class="${i<board?'on':''}">${i<board?'♥':''}</i>`).join('')}</div><div class="muted small">${n>50?'Full boards: '+Math.floor((n-1)/50)+' · ':''}${board} of 50 on this board</div></div>`;
+}
+/* Overall stats: the same things that earn fichas, shown over time. */
+function overallStats(){
+  const by={}, sum={Priorities:0,Habits:0,'Small tasks':0,'Goals & savings':0}, now=today();
+  const add=(d,kind,n=1)=>{if(!n)return;sum[kind]+=n;const day=d||now;by[day]=(by[day]||0)+n};
+  data.tasks.forEach(t=>{if(t.done&&!t.link)add(t.doneOn,t.major?'Priorities':'Small tasks')});
+  [data.thesis,data.magazine,...Object.values(data.lists)].forEach(l=>l.forEach(s=>{if(s.done)add(s.doneOn,'Goals & savings')}));
+  Object.entries(data.wellbeing).forEach(([d,w])=>{add(d,'Habits',BUILT_IN.filter(k=>w[k]).length+Object.keys(w.habits||{}).length);add(d,'Goals & savings',w.pilates?1:0)});
+  data.money.entries.forEach(e=>{if(e.kind==='in')add(e.date,'Goals & savings')});
+  const total=tokensEarned(), days=[...Array(30)].map((_,i)=>addDays(now,i-29));
+  let run=Object.entries(by).reduce((n,[d,v])=>d<days[0]?n+v:n,0);
+  const line=days.map(d=>run+=by[d]||0), top=Math.max(1,...line);
+  const pts=line.map((v,i)=>`${(i*300/29).toFixed(1)},${(96-v/top*88).toFixed(1)}`).join(' ');
+  const week=days.slice(-7).reduce((n,d)=>n+(by[d]||0),0);
+  const months=[-5,-4,-3,-2,-1,0].map(i=>shiftMonth(now.slice(0,7),i)), per=months.map(m=>Object.entries(by).reduce((n,[d,v])=>d.startsWith(m)?n+v:n,0)), high=Math.max(1,...per);
+  return `<div class="card stats"><div class="row between"><h2>✦ Overall progress</h2><span class="pill up">▲ +${week} this week</span></div><div class="tokens chrome">${total}</div><div class="muted small">things completed, all time</div>
+  <svg class="trend" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Total completed over the last 30 days"><path class="gridline" d="M0 8H300M0 37H300M0 66H300M0 96H300"/><polygon points="0,96 ${pts} 300,96"/><polyline points="${pts}"/></svg><div class="row between muted small"><span>${nice(days[0],{month:'short',day:'numeric'})}</span><span>Last 30 days</span><span>Today</span></div>
+  <h3>By month</h3><div class="bars">${months.map((m,i)=>`<div><b>${per[i]}</b><span><i style="height:${per[i]/high*100}%"></i></span><small>${nice(m+'-01',{month:'short'})}</small></div>`).join('')}</div>
+  <div class="statgrid">${Object.entries(sum).map(([k,v])=>`<div><small>${k}</small><b>${v}</b></div>`).join('')}</div></div>`;
 }
 function weekStrip(){
   const now=today(), start=monday(now);
@@ -385,25 +401,12 @@ function sleepCard(){
 }
 
 /* ---------- verse ---------- */
-const verseLink=v=>v.url||(v.ref?'https://www.biblegateway.com/passage/?version=NIV&search='+encodeURIComponent(v.ref):'');
+/* One reference per day, already loaded. The wording opens in NVI on BibleGateway. */
+const VERSES='1 Corintios 9:24|Salmos 23:6|Salmos 119:114|1 Corintios 13:4-7|Santiago 1:12|Colosenses 3:13|Salmos 126:5|Proverbios 2:6|Salmos 29:11|2 Timoteo 3:16-17|Salmos 23:4|2 Tesalonicenses 3:3|Hebreos 6:19|Romanos 8:31|Salmos 25:4-5|Colosenses 3:14|Juan 11:25|Filipenses 4:6-7|Romanos 5:8|Juan 1:5|Efesios 2:10|Colosenses 3:2|Santiago 1:5|Proverbios 14:1|Salmos 1:1-3|2 Tesalonicenses 3:16|Salmos 30:5|1 Pedro 4:8|Salmos 46:1|Colosenses 4:6|Salmos 9:1|Proverbios 15:1|Proverbios 17:22|Isaías 43:18-19|Santiago 1:2-4|Juan 3:16|Proverbios 3:5-6|Filipenses 2:13|Salmos 4:8|Malaquías 3:6|Salmos 9:9-10|Proverbios 4:23|Salmos 116:1-2|Éxodo 15:2|Apocalipsis 21:4-5|2 Crónicas 15:7|Salmos 62:1-2|Éxodo 33:14|Gálatas 2:20|Salmos 66:20|2 Pedro 1:3|Gálatas 5:1|Santiago 1:22|Lucas 6:38|Salmos 139:14|1 Juan 4:19|1 Corintios 2:9|Salmos 73:26|Salmos 127:3|1 Corintios 13:13|1 Tesalonicenses 5:16-18|Mateo 17:20|Salmos 90:17|Proverbios 31:25|2 Corintios 5:17|Salmos 37:5|Salmos 18:2|Gálatas 5:22-23|1 Tesalonicenses 5:11|Salmos 37:4|Salmos 20:4|Hebreos 4:12|Romanos 12:2|Salmos 139:23-24|Nehemías 8:10|Efesios 4:2-3|Salmos 103:2-4|Efesios 2:8-9|Santiago 3:17|1 Pedro 5:10|Isaías 40:31|Daniel 2:20-21|1 Juan 4:9|Hebreos 11:1|Salmos 27:1|1 Juan 4:18|Eclesiastés 3:11|Salmos 130:5|Salmos 107:1|Josué 1:9|Sofonías 3:17|Proverbios 19:21|Génesis 1:27|Colosenses 3:12|Efesios 5:15-16|Apocalipsis 3:20|Eclesiastés 4:9-10|Juan 15:5|1 Juan 3:18|Salmos 23:1|Salmos 51:10|1 Corintios 10:31|1 Juan 1:9|Salmos 34:8|Isaías 64:8|2 Corintios 12:9|Hebreos 13:16|Salmos 95:6-7|2 Corintios 9:6-8|Gálatas 6:9|Juan 14:6|Mateo 19:14|Proverbios 15:13|Santiago 5:16|Deuteronomio 6:5-7|1 Tesalonicenses 5:24|Salmos 86:5|Salmos 91:11|Lucas 6:31|Salmos 62:8|Isaías 12:2|1 Pedro 4:10|Salmos 145:8-9|Isaías 60:1|Salmos 28:7|Hebreos 13:8|Hebreos 13:6|Santiago 1:19|2 Corintios 5:7|Santiago 1:17|Salmos 27:14|Jeremías 31:3|Éxodo 14:14|Salmos 31:24|Hebreos 10:23|Proverbios 31:26|Isaías 41:13|Miqueas 6:8|Filipenses 4:8|Romanos 5:3-5|Proverbios 31:30|Jeremías 17:7-8|Juan 8:12|Salmos 19:14|1 Crónicas 16:34|Efesios 3:16-19|Salmos 32:8|Mateo 28:20|Lucas 16:10|Salmos 100:4-5|Mateo 6:21|Salmos 34:18|Zacarías 4:6|Lucas 12:25-26|Mateo 7:7-8|Filipenses 4:11-13|Proverbios 24:3-4|Efesios 4:32|Salmos 86:15|Hebreos 4:16|Lucas 1:37|Juan 6:35|1 Corintios 15:58|Colosenses 1:11|Lamentaciones 3:25|Proverbios 27:17|Salmos 56:3|Salmos 63:1|Salmos 138:8|Mateo 22:37-39|Juan 8:32|Santiago 4:8|2 Timoteo 1:7|Romanos 12:12|Isaías 40:29|Mateo 6:34|Génesis 28:15|Isaías 41:10|Jeremías 29:11|Romanos 15:4|2 Pedro 3:9|Salmos 121:7-8|Juan 16:33|1 Timoteo 4:12|Lucas 1:45|Salmos 118:24|Colosenses 3:17|Deuteronomio 33:27|Salmos 119:11|Romanos 8:28|Salmos 48:14|Números 6:24-26|Isaías 26:3|Salmos 145:18|Filipenses 3:13-14|Salmos 34:4|Salmos 103:11-12|Juan 15:12|Filipenses 4:4|Hebreos 12:11|1 Juan 3:1|Salmos 92:1-2|1 Pedro 5:7|Isaías 58:11|Colosenses 4:2|Mateo 11:28-30|Mateo 6:6|Salmos 119:105|Hechos 20:35|Marcos 11:24|2 Corintios 1:3-4|1 Juan 5:14|Nahúm 1:7|Salmos 112:7|Salmos 121:1-2|Job 19:25|Salmos 84:11|1 Corintios 16:13-14|Proverbios 21:5|Romanos 10:17|2 Corintios 4:16-18|Salmos 91:1-2|1 Crónicas 16:11|Eclesiastés 3:1|Romanos 12:10|Hebreos 10:24-25|Isaías 26:4|Salmos 138:3|Isaías 32:17|Proverbios 18:10|Mateo 5:14-16|Proverbios 11:25|Efesios 6:10|Salmos 3:3|Filipenses 2:3-4|Hebreos 13:5|Salmos 5:3|1 Samuel 12:24|Proverbios 12:25|Salmos 46:5|Habacuc 3:19|Salmos 40:1-3|Mateo 5:8|Jeremías 33:3|Salmos 16:11|Isaías 43:1-2|Salmos 33:20-22|Mateo 7:12|Isaías 30:15|Juan 13:34-35|Hebreos 12:1-2|Lamentaciones 3:22-23|Salmos 143:8|Salmos 37:23-24|Salmos 18:30|Deuteronomio 31:6|2 Samuel 22:31|Filipenses 4:19|1 Pedro 3:3-4|Romanos 15:13|Colosenses 3:15|Judas 1:24-25|Salmos 55:22|Isaías 49:15-16|Proverbios 16:3|Salmos 68:19|Juan 15:11|Romanos 12:21|Isaías 54:10|Salmos 90:12|1 Timoteo 6:6|Isaías 40:8|Filipenses 1:6|Mateo 6:33|Salmos 42:11|Proverbios 22:6|Salmos 118:6|Mateo 5:9|Juan 10:10|Efesios 4:29|Proverbios 3:24|Juan 14:27|Gálatas 6:2|Romanos 8:1|Deuteronomio 31:8|Marcos 9:23|Mateo 18:20|Salmos 147:3|1 Samuel 16:7|Colosenses 3:23-24|1 Corintios 10:13|1 Pedro 2:9|Isaías 30:21|Salmos 46:10|Miqueas 7:7|Mateo 19:26|Salmos 57:10|Jeremías 29:13|Isaías 55:8-9|Proverbios 16:9|Marcos 10:27|Proverbios 16:24|Romanos 8:18|Proverbios 17:17|Romanos 8:38-39|Mateo 6:26|Salmos 16:8|Salmos 59:16|Efesios 3:20|Salmos 94:19'.split('|');
+const verseFor=s=>VERSES[Math.round(Date.UTC(...s.split('-').map((x,i)=>x-(i===1)))/864e5)%VERSES.length];
 function verseCard(){
-  const v=data.verses[today()];
-  return `<div class="card scripture"><div class="row between"><div class="eyebrow">Today's Scripture · NIV</div><span class="pill">Daily</span></div>
-  ${v?`<div class="verse">${v.text?esc(v.text):'<span class="muted">Add the wording from your NIV Bible.</span>'}</div><div class="small" style="color:var(--gold)">${esc(v.ref)}</div>`:'<div class="verse">Choose a verse for today.</div><div class="muted small">It appears exactly as you type or paste it.</div>'}
-  <div class="row mt"><button class="btn tiny" data-act="verse">${v?'Edit verse':'Set today’s verse'}</button>${v&&v.ref?`<a class="btn tiny secondary" target="_blank" rel="noopener" href="${esc(verseLink(v))}">Read NIV ↗</a>`:''}</div></div>`;
-}
-function verseForm(){
-  const v=data.verses[today()]||{ref:'',text:'',url:''};
-  openForm('Today’s verse',[
-    {name:'ref',label:'Reference (book chapter:verse)',value:v.ref},
-    {name:'text',label:'Exact NIV wording',type:'textarea',value:v.text,placeholder:'Type or paste it from your NIV Bible.'},
-    {name:'url',label:'Link to the passage (optional)',type:'url',value:v.url}
-  ],x=>{
-    if(!x.ref&&!x.text){delete data.verses[today()];save('Verse removed.');return}
-    if(!x.ref) return 'Please add the reference too.';
-    if(x.url&&!/^https?:\/\//i.test(x.url)) return 'The link should start with https://';
-    data.verses[today()]=x; save('Verse saved.');
-  });
+  const ref=verseFor(today());
+  return `<div class="card scripture"><div class="row between"><div class="eyebrow">Today's Scripture · NVI</div><span class="pill">Daily</span></div><div class="verse">${esc(ref)}</div><div class="row mt"><a class="btn tiny" target="_blank" rel="noopener" href="https://www.biblegateway.com/passage/?version=NVI&search=${encodeURIComponent(ref)}">Leer en NVI ↗</a></div></div>`;
 }
 
 /* ---------- screens ---------- */
@@ -426,8 +429,8 @@ Home(){
   const now=today(), majors=majorsOn(now), h=new Date().getHours(), up=upcoming(3);
   return `<div class="hello"><h1 class="chrome">Good ${h<12?'morning':h<18?'afternoon':'evening'}${data.initials?', '+esc(data.initials):''} ✦</h1></div>${reminder()}${waitingNote()}<div class="bento">
   <div class="card hero"><div class="row between"><h2>Today's plan</h2><span class="pill">${majors.length} of 3</span></div>${weekStrip()}${rows(majors,'Your day is open. Add up to three priorities when you’re ready.')}<div class="row mt">${majors.length<3?'<button class="btn tiny" data-act="newTask" data-major="1">+ Priority</button>':''}<button class="btn tiny secondary" data-act="suggest">Suggest a plan</button></div></div>
-  ${wheel()}${tokenCard()}${miniCalendar()}${sleepCard()}
-  <div class="card"><h2>♡ Coming up</h2>${up.length?up.map(x=>`<div class="item"><div>${esc(x.e.name)}</div><div class="muted small">${nice(x.d,{month:'long',day:'numeric'})}</div></div>`).join(''):'<div class="empty">No upcoming dates yet.</div>'}</div>
+  ${wheel()}${overallStats()}${tokenCard()}${miniCalendar()}${sleepCard()}
+  <div class="card coming"><h2>♡ Coming up</h2>${up.length?up.map(x=>`<div class="item"><div>${esc(x.e.name)}</div><div class="muted small">${nice(x.d,{month:'long',day:'numeric'})}</div></div>`).join(''):'<div class="empty">No upcoming dates yet.</div>'}</div>
   ${habitCard()}${verseCard()}
   </div>`;
 },
@@ -492,7 +495,7 @@ Progress(){
   const sum=(f)=>s.money.filter(f).reduce((a,e)=>a+e.cents,0);
   const item=(a,b)=>`<div class="item row between"><span>${a}</span><b>${b}</b></div>`;
   const area=(k,l)=>`<label class="label" for="m_${k}">${l}</label><textarea class="field" name="${k}" id="m_${k}" rows="3">${esc(n[k])}</textarea>`;
-  return head('Progress','Progress, not perfection')+`<div class="grid"><div class="stack">${wheel()}${tokenCard()}<div class="card"><h2>Your life at a glance</h2>${overview()}</div>
+  return head('Progress','Progress, not perfection')+`<div class="grid"><div class="stack">${wheel()}${overallStats()}${tokenCard()}<div class="card"><h2>Your life at a glance</h2>${overview()}</div>
   <div class="card"><h2>Wins in ${monthName(m)}</h2>${CATS.map(c=>item(c+' tasks completed',s.by[c])).join('')}${item('Saved',dollars(sum(e=>e.kind==='in'&&SAVINGS.includes(e.fund))))}${item('Paid toward debt',dollars(sum(e=>e.kind==='in'&&e.fund==='debt')))}${item('Pilates sessions',s.pilates)}${item('Rested mornings noted',s.sleep)}${item('Days with a nourishing meal noted',s.meal)}${item('Skincare days noted',s.skin)}${s.tasks.length?`<h3>Completed</h3>${s.tasks.map(t=>`<div class="small item">✓ ${esc(t.title)}</div>`).join('')}`:''}</div></div>
   <form class="card" id="monthForm"><div class="row between"><button type="button" class="btn tiny secondary" data-act="editMonth" data-n="-1">‹</button><h2 style="margin:0">The Monthly Edit</h2><button type="button" class="btn tiny secondary" data-act="editMonth" data-n="1">›</button></div><p class="muted small" style="text-align:center">${monthName(m)} · optional, any day</p>${area('improved','What improved?')}${area('didnt','What didn’t work?')}${area('adjust','What do I want to adjust?')}<button class="btn">Save Monthly Edit</button></form></div>`;
 }};
@@ -586,15 +589,11 @@ const actions={
   allMoney:()=>{ui.allMoney=!ui.allMoney;render()},
   well:b=>{const d=today(),w=data.wellbeing[d]||(data.wellbeing[d]={}),k=b.dataset.k;w[k]=k==='sleep'?(w[k]===b.dataset.v?'':b.dataset.v):!w[k];save()},
   pilates:b=>{const d=b.dataset.date;if(d>today()){toast('That Saturday has not arrived yet.');return}const w=data.wellbeing[d]||(data.wellbeing[d]={});w.pilates=!w.pilates;save()},
-  verse:verseForm,
   openDay:b=>{ui.calDay=b.dataset.date;ui.calMonth=b.dataset.date.slice(0,7);actions.tab({dataset:{tab:'Calendar'}})},
   habit:b=>{const d=b.dataset.date,id=b.dataset.id;if(d>today())return;const w=data.wellbeing[d]||(data.wellbeing[d]={});if(BUILT_IN.includes(id))w[id]=!w[id];else{w.habits=w.habits||{};if(w.habits[id])delete w.habits[id];else w.habits[id]=true}save()},
   editHabit:b=>simpleForm(data.habits,b.dataset.id,'Habit',[['title','Name']],{title:''}),
   delHabit:b=>remove(data.habits,b.dataset.id,'Habit removed.'),
   sleep:b=>{const w=data.wellbeing[today()]||(data.wellbeing[today()]={});w.hours=Math.max(0,Math.min(14,(w.hours||(+b.dataset.n>0?6.5:0))+ +b.dataset.n));save()},
-  editReward:b=>{const r=data.rewards.find(x=>x.id===b.dataset.id);openForm(r?'Edit reward':'New reward',[{name:'title',label:'Your treat',value:r?r.title:''},{name:'cost',label:'Price in fichas',type:'number',value:r?r.cost:''}],v=>{const cost=Math.round(Number(v.cost));if(!v.title)return 'Please name your reward.';if(!(cost>0))return 'Choose a price, like 20.';if(r)Object.assign(r,{title:v.title,cost});else data.rewards.push({id:uid(),title:v.title,cost});save('Saved.')})},
-  delReward:b=>remove(data.rewards,b.dataset.id,'Reward removed.'),
-  redeem:b=>{const r=data.rewards.find(x=>x.id===b.dataset.id);if(!r||tokenBalance()<r.cost)return;withUndo('Enjoy it, you earned it ♡',()=>data.redeemed.push({id:uid(),title:r.title,cost:r.cost,date:today()}))},
   week:b=>{ui.week=addDays(ui.week,+b.dataset.n);render()},
   month:b=>{ui.calMonth=shiftMonth(ui.calMonth,+b.dataset.n);ui.calDay=null;render()},
   day:b=>{ui.calDay=b.dataset.date;render()},
